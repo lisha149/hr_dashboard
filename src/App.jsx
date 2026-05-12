@@ -14,6 +14,7 @@ import {
   Filter,
   Search,
   AlertCircle,
+  Timer,
 } from "lucide-react";
 
 const TECH1_TOPICS = [
@@ -92,6 +93,15 @@ const SOFT_SKILLS = [
 ];
 
 const EDUCATION_STREAM_FIELD = "Education Stream (Bachelor/Masters/+2,etc)";
+
+const SERVICE_PERIOD_FILTERS = [
+  { value: "All", label: "All Service Periods" },
+  { value: "lt1", label: "< 1 year", min: 0, max: 1 },
+  { value: "1-3", label: "1-3 years", min: 1, max: 3 },
+  { value: "3-5", label: "3-5 years", min: 3, max: 5 },
+  { value: "5-10", label: "5-10 years", min: 5, max: 10 },
+  { value: "10plus", label: "10+ years", min: 10 },
+];
 
 const FUNCTION_PIVOT_ALIASES = {
   "CASA Growth beyond Rate Play": "CASA Growth Beyond Rate pay (14M)",
@@ -210,7 +220,8 @@ function getTrainingPerformanceInsight(techPct, trainingCount) {
     return {
       label: "Urgent coaching",
       tone: "red",
-      detail: "High training exposure but low performance; review effectiveness.",
+      detail:
+        "High training exposure but low performance; review effectiveness.",
     };
   }
   return {
@@ -264,11 +275,20 @@ function TrainingInsightBadge({ insight }) {
 }
 
 function getParticipantMetricValue(participant, metric) {
+  if (metric === "overallFit") {
+    return +(
+      ((participant.techPct || 0) + (participant.softPct || 0)) /
+      2
+    ).toFixed(1);
+  }
   if (metric === "techPct") return participant.techPct;
   if (metric === "softAvg") return participant.softAvg;
   if (metric === "t1Total") return participant.t1Total;
   if (metric === "t2Total") return participant.t2Total;
-  if (metric === "trainingInsight") return participant.trainingInsight?.label || "";
+  if (metric === "totalDurationMinutes")
+    return participant.totalDurationMinutes;
+  if (metric === "trainingInsight")
+    return participant.trainingInsight?.label || "";
   if (metric === "combinedFit") return 0;
   if (metric.startsWith("soft:")) {
     return parseFloat(participant.ss[metric.replace("soft:", "")]) || 0;
@@ -284,6 +304,7 @@ function getParticipantMetricValue(participant, metric) {
 
 function formatParticipantMetric(value, option) {
   if (option.type === "percent") return `${value.toFixed(1)}%`;
+  if (option.type === "minutes") return formatMinutes(value);
   if (option.type === "score5") return `${value.toFixed(2)} / 5`;
   if (option.max) return `${value.toFixed(1)} / ${option.max}`;
   return value;
@@ -299,6 +320,10 @@ const MASTER_CALCULATED_FIELDS = new Set([
   "t2Total",
   "technicalTotal",
   "technicalMax",
+  "t1DurationMinutes",
+  "t2DurationMinutes",
+  "totalDurationMinutes",
+  "timeUsedPct",
   "techPct",
   "softAvg",
   "softPct",
@@ -352,6 +377,17 @@ function parseNumber(value) {
   return Number(value) || 0;
 }
 
+function matchesNumberRange(value, rangeValue, ranges) {
+  if (rangeValue === "All") return true;
+  const range = ranges.find((item) => item.value === rangeValue);
+  if (!range) return true;
+
+  const numericValue = parseNumber(value);
+  if (range.min !== undefined && numericValue < range.min) return false;
+  if (range.max !== undefined && numericValue >= range.max) return false;
+  return true;
+}
+
 function parseDurationMinutes(value) {
   const match = String(value || "").match(/([\d.]+)\s*\/\s*([\d.]+)/);
   if (!match) return { used: 0, max: 120 };
@@ -359,6 +395,11 @@ function parseDurationMinutes(value) {
     used: Number(match[1]) || 0,
     max: Number(match[2]) || 120,
   };
+}
+
+function formatMinutes(value) {
+  if (!value) return "N/A";
+  return `${Number(value).toFixed(value % 1 ? 1 : 0)} min`;
 }
 
 function normalizePivotName(value) {
@@ -382,6 +423,7 @@ export default function Dashboard() {
   const [filterEducationStream, setFilterEducationStream] = useState("All");
   const [filterCluster, setFilterCluster] = useState("All");
   const [filterBranchCategory, setFilterBranchCategory] = useState("All");
+  const [filterServicePeriod, setFilterServicePeriod] = useState("All");
   const [searchName, setSearchName] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
   const [selectedParticipant, setSelectedParticipant] = useState(null);
@@ -427,6 +469,10 @@ export default function Dashboard() {
       const t1Total = parseFloat(t1["Total (182M)"]) || 0;
       const t2Total = parseFloat(t2["Total (168M)"]) || 0;
       const technicalTotal = t1Total + t2Total;
+      const t1Duration = parseDurationMinutes(t1.Duration);
+      const t2Duration = parseDurationMinutes(t2.Duration);
+      const totalDuration = t1Duration.used + t2Duration.used;
+      const totalDurationMax = t1Duration.max + t2Duration.max;
 
       const techPct = (technicalTotal / 350) * 100;
 
@@ -445,6 +491,12 @@ export default function Dashboard() {
         t2Total,
         technicalTotal,
         technicalMax: 350,
+        t1DurationMinutes: t1Duration.used,
+        t2DurationMinutes: t2Duration.used,
+        totalDurationMinutes: totalDuration,
+        timeUsedPct: totalDurationMax
+          ? +((totalDuration / totalDurationMax) * 100).toFixed(1)
+          : 0,
         techPct,
         softAvg,
         softPct,
@@ -489,6 +541,14 @@ export default function Dashboard() {
       )
         return false;
       if (
+        !matchesNumberRange(
+          p["Service Period"],
+          filterServicePeriod,
+          SERVICE_PERIOD_FILTERS,
+        )
+      )
+        return false;
+      if (
         searchName &&
         ![p["Name"], p["Staff ID"], p.staffId, p["Email Address"]]
           .filter(Boolean)
@@ -507,6 +567,7 @@ export default function Dashboard() {
     filterEducationStream,
     filterCluster,
     filterBranchCategory,
+    filterServicePeriod,
     searchName,
   ]);
 
@@ -669,6 +730,17 @@ export default function Dashboard() {
     });
   }, [filtered]);
 
+  const fastestFinishers = useMemo(() => {
+    return [...filtered]
+      .filter((participant) => participant.totalDurationMinutes > 0)
+      .sort(
+        (a, b) =>
+          a.totalDurationMinutes - b.totalDurationMinutes ||
+          b.technicalTotal - a.technicalTotal,
+      )
+      .slice(0, 5);
+  }, [filtered]);
+
   const positionChart = useMemo(() => {
     const map = {};
     filtered.forEach((p) => {
@@ -798,7 +870,17 @@ export default function Dashboard() {
   const participantMetricOptions = useMemo(
     () => [
       { value: "none", label: "No subject ranking", type: "none" },
+      {
+        value: "overallFit",
+        label: "Overall Tech + Soft Skill",
+        type: "percent",
+      },
       { value: "techPct", label: "Overall Technical %", type: "percent" },
+      {
+        value: "totalDurationMinutes",
+        label: "Fastest Completion",
+        type: "minutes",
+      },
       { value: "t1Total", label: "Technical 1 Total", type: "score", max: 182 },
       { value: "t2Total", label: "Technical 2 Total", type: "score", max: 168 },
       ...TECH1_TOPICS.map((topic) => ({
@@ -821,6 +903,16 @@ export default function Dashboard() {
     participantMetricOptions.find(
       (option) => option.value === participantMetric,
     ) || participantMetricOptions[0];
+  const getParticipantMetricSortDir = useCallback(
+    (value, isWeakView) => {
+      const option = participantMetricOptions.find(
+        (item) => item.value === value,
+      );
+      if (option?.type === "minutes") return isWeakView ? "desc" : "asc";
+      return isWeakView ? "asc" : "desc";
+    },
+    [participantMetricOptions],
+  );
   const hasParticipantMetric = participantMetric !== "none";
   const softSkillColumns = softSkillFilters.map((skill) => ({
     skill,
@@ -829,6 +921,10 @@ export default function Dashboard() {
     type: "score5",
   }));
   const hasSoftSkillMetric = softSkillFilters.length > 0;
+  const canShowCombinedFit =
+    hasParticipantMetric &&
+    hasSoftSkillMetric &&
+    selectedMetric.type !== "minutes";
 
   const getSelectedSoftSkillAverage = useCallback(
     (participant) => {
@@ -846,8 +942,14 @@ export default function Dashboard() {
   const getCombinedFitScore = useCallback(
     (participant) => {
       if (!hasParticipantMetric || !hasSoftSkillMetric) return 0;
+      if (participantMetric === "overallFit") {
+        return getParticipantMetricValue(participant, participantMetric);
+      }
 
-      const subjectValue = getParticipantMetricValue(participant, participantMetric);
+      const subjectValue = getParticipantMetricValue(
+        participant,
+        participantMetric,
+      );
       const subjectPct = selectedMetric.max
         ? (subjectValue / selectedMetric.max) * 100
         : selectedMetric.type === "percent"
@@ -872,14 +974,14 @@ export default function Dashboard() {
         sortField === "combinedFit"
           ? getCombinedFitScore(a)
           : sortField === "softGroup"
-          ? getSelectedSoftSkillAverage(a)
-          : getParticipantMetricValue(a, sortField);
+            ? getSelectedSoftSkillAverage(a)
+            : getParticipantMetricValue(a, sortField);
       const vb =
         sortField === "combinedFit"
           ? getCombinedFitScore(b)
           : sortField === "softGroup"
-          ? getSelectedSoftSkillAverage(b)
-          : getParticipantMetricValue(b, sortField);
+            ? getSelectedSoftSkillAverage(b)
+            : getParticipantMetricValue(b, sortField);
       let result;
 
       if (typeof va === "string") {
@@ -987,6 +1089,16 @@ export default function Dashboard() {
     (tablePage - 1) * rowsPerPage,
     tablePage * rowsPerPage,
   );
+  const activeFilterCount =
+    [
+      filterProvince,
+      filterPosition,
+      filterGender,
+      filterEducationStream,
+      filterCluster,
+      filterBranchCategory,
+      filterServicePeriod,
+    ].filter((value) => value !== "All").length + (searchName ? 1 : 0);
   const pivotTableRows = pivotFactRows.slice(
     (tablePage - 1) * rowsPerPage,
     tablePage * rowsPerPage,
@@ -1007,6 +1119,7 @@ export default function Dashboard() {
     { label: "Tech 2", field: "t2Total" },
     { label: "Technical Total", field: "technicalTotal" },
     { label: "Tech %", field: "techPct" },
+    { label: "Time", field: "totalDurationMinutes" },
     ...SOFT_SKILLS.map((skill) => ({
       label: skill,
       field: `soft:${skill}`,
@@ -1043,9 +1156,10 @@ export default function Dashboard() {
     { label: "Tech 1", field: "t1Total" },
     { label: "Tech 2", field: "t2Total" },
     { label: "Tech %", field: "techPct" },
+    { label: "Time", field: "totalDurationMinutes" },
     ...(hasParticipantMetric
       ? [
-          ...(hasSoftSkillMetric
+          ...(canShowCombinedFit
             ? [{ label: "Subject + Skill Fit", field: "combinedFit" }]
             : []),
           { label: selectedMetric.label, field: participantMetric },
@@ -1130,13 +1244,18 @@ export default function Dashboard() {
     if (sortField === field) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
       setSortField(field);
-      setSortDir(field === "Name" ? "asc" : "desc");
+      setSortDir(
+        field === "Name" || field === "totalDurationMinutes" ? "asc" : "desc",
+      );
     }
     setTablePage(1);
   }
 
   function handleParticipantMetricChange(value) {
     const isWeakView = topperLimit.startsWith("weak:");
+    const metricOption = participantMetricOptions.find(
+      (option) => option.value === value,
+    );
     setParticipantMetric(value);
     if (value === "none") {
       if (softSkillFilters.length) {
@@ -1146,12 +1265,12 @@ export default function Dashboard() {
         setSortField(topperLimit === "all" ? "Name" : "techPct");
         setSortDir(topperLimit === "all" ? "asc" : isWeakView ? "asc" : "desc");
       }
-    } else if (softSkillFilters.length) {
+    } else if (softSkillFilters.length && metricOption?.type !== "minutes") {
       setSortField("combinedFit");
       setSortDir(isWeakView ? "asc" : "desc");
     } else {
       setSortField(value);
-      setSortDir(isWeakView ? "asc" : "desc");
+      setSortDir(getParticipantMetricSortDir(value, isWeakView));
     }
     setTablePage(1);
   }
@@ -1165,12 +1284,16 @@ export default function Dashboard() {
     }
 
     const isWeakView = value.startsWith("weak:");
-    if (participantMetric !== "none" && softSkillFilters.length) {
+    if (
+      participantMetric !== "none" &&
+      softSkillFilters.length &&
+      selectedMetric.type !== "minutes"
+    ) {
       setSortField("combinedFit");
       setSortDir(isWeakView ? "asc" : "desc");
     } else if (participantMetric !== "none") {
       setSortField(participantMetric);
-      setSortDir(isWeakView ? "asc" : "desc");
+      setSortDir(getParticipantMetricSortDir(participantMetric, isWeakView));
     } else if (softSkillFilters.length) {
       setSortField("softGroup");
       setSortDir(isWeakView ? "asc" : "desc");
@@ -1189,7 +1312,7 @@ export default function Dashboard() {
         setSortDir("asc");
       } else {
         setSortField(participantMetric);
-        setSortDir("desc");
+        setSortDir(getParticipantMetricSortDir(participantMetric, false));
       }
       setTablePage(1);
       return;
@@ -1201,14 +1324,24 @@ export default function Dashboard() {
         : [...current, skill];
       const isWeakView = topperLimit.startsWith("weak:");
 
-      if (participantMetric !== "none" && next.length) {
+      if (
+        participantMetric !== "none" &&
+        next.length &&
+        selectedMetric.type !== "minutes"
+      ) {
         setSortField("combinedFit");
         setSortDir(isWeakView ? "asc" : "desc");
       } else if (participantMetric !== "none") {
         setSortField(participantMetric);
-        setSortDir(isWeakView ? "asc" : "desc");
+        setSortDir(getParticipantMetricSortDir(participantMetric, isWeakView));
       } else {
-        setSortField(next.length ? "softGroup" : topperLimit === "all" ? "Name" : "techPct");
+        setSortField(
+          next.length
+            ? "softGroup"
+            : topperLimit === "all"
+              ? "Name"
+              : "techPct",
+        );
         setSortDir(
           next.length
             ? isWeakView
@@ -1251,8 +1384,11 @@ export default function Dashboard() {
     if (field === "technicalTotal")
       return `${participant.technicalTotal} / 350`;
     if (field === "techPct") return `${participant.techPct.toFixed(1)}%`;
+    if (field === "totalDurationMinutes")
+      return `${formatMinutes(participant.totalDurationMinutes)} total`;
     if (field === "softAvg") return `${participant.softAvg.toFixed(2)} / 5`;
-    if (field === "trainingInsight") return participant.trainingInsight?.label || "";
+    if (field === "trainingInsight")
+      return participant.trainingInsight?.label || "";
     if (field.startsWith("soft:")) {
       return (
         parseFloat(participant.ss[field.replace("soft:", "")]) || 0
@@ -1449,12 +1585,27 @@ export default function Dashboard() {
                 </option>
               ))}
             </select>
+            <select
+              value={filterServicePeriod}
+              onChange={(e) => {
+                setFilterServicePeriod(e.target.value);
+                setTablePage(1);
+              }}
+              className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              {SERVICE_PERIOD_FILTERS.map((range) => (
+                <option key={range.value} value={range.value}>
+                  {range.label}
+                </option>
+              ))}
+            </select>
             {(filterProvince !== "All" ||
               filterPosition !== "All" ||
               filterGender !== "All" ||
               filterEducationStream !== "All" ||
               filterCluster !== "All" ||
               filterBranchCategory !== "All" ||
+              filterServicePeriod !== "All" ||
               searchName) && (
               <button
                 onClick={() => {
@@ -1464,6 +1615,7 @@ export default function Dashboard() {
                   setFilterEducationStream("All");
                   setFilterCluster("All");
                   setFilterBranchCategory("All");
+                  setFilterServicePeriod("All");
                   setSearchName("");
                   setTablePage(1);
                 }}
@@ -1806,6 +1958,47 @@ export default function Dashboard() {
                     <RechartsPrimitive.Tooltip />
                   </RechartsPrimitive.BarChart>
                 </RechartsPrimitive.ResponsiveContainer>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 lg:col-span-2 xl:col-span-3">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="font-semibold text-gray-800 mb-1">
+                      Fastest Finishers with Marks
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Ranked by lowest combined Technical 1 + Technical 2
+                      duration, with higher marks used as the tie-breaker
+                    </p>
+                  </div>
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-blue-50 text-blue-600">
+                    <Timer className="w-5 h-5" />
+                  </div>
+                </div>
+                <div className="fastest-leader-grid">
+                  {fastestFinishers.map((participant, index) => (
+                    <article key={participant.staffId || participant.Name}>
+                      <div className="leader-row">
+                        <span>{index + 1}</span>
+                        <div>
+                          <strong>{participant.Name}</strong>
+                          <small>
+                            {participant.Position} ·{" "}
+                            {(participant.Province || "Unknown").replace(
+                              " Province",
+                              "",
+                            )}
+                          </small>
+                        </div>
+                        <b>{formatMinutes(participant.totalDurationMinutes)}</b>
+                      </div>
+                      <div className="fastest-marks">
+                        <span>{participant.technicalTotal} / 350</span>
+                        <strong>{participant.techPct.toFixed(1)}%</strong>
+                      </div>
+                    </article>
+                  ))}
+                </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-gray-200 p-5 lg:col-span-2 xl:col-span-3">
@@ -2189,6 +2382,10 @@ export default function Dashboard() {
                 <p className="text-xs text-gray-400">
                   Showing {displayTable.length} of {filtered.length} filtered
                   records
+                  {topperLimit !== "all" &&
+                    filtered.length < Number(topperLimit.split(":")[1] || 0) &&
+                    activeFilterCount > 0 &&
+                    ` · only ${filtered.length} match the active filters`}
                 </p>
               </div>
               <div className="participant-controls">
@@ -2223,22 +2420,22 @@ export default function Dashboard() {
                     <option value="140">140</option>
                   </select>
                 </label>
-	                <label className="control-topper">
-	                  <span>Performance view</span>
-	                  <select
-	                    value={topperLimit}
-	                    onChange={(e) => handleTopperLimitChange(e.target.value)}
-	                    className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-	                  >
-	                    <option value="top:10">Top 10</option>
-	                    <option value="top:25">Top 25</option>
-	                    <option value="top:50">Top 50</option>
-	                    <option value="weak:10">Weak 10</option>
-	                    <option value="weak:25">Weak 25</option>
-	                    <option value="weak:50">Weak 50</option>
-	                    <option value="all">All</option>
-	                  </select>
-	                </label>
+                <label className="control-topper">
+                  <span>Performance view</span>
+                  <select
+                    value={topperLimit}
+                    onChange={(e) => handleTopperLimitChange(e.target.value)}
+                    className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="top:3">Top 3</option>
+                    <option value="top:10">Top 10</option>
+                    <option value="top:25">Top 25</option>
+                    <option value="weak:3">Bottom 3</option>
+                    <option value="weak:10">Bottom 10</option>
+                    <option value="weak:25">Bottom 25</option>
+                    <option value="all">All</option>
+                  </select>
+                </label>
                 <label className="control-soft">
                   <span>Best soft skill</span>
                   <div className="soft-skill-filter">
@@ -2342,21 +2539,24 @@ export default function Dashboard() {
                           </span>
                         </div>
                       </td>
-	                      {hasParticipantMetric && (
-	                        <>
-	                          {hasSoftSkillMetric && (
-	                            <td className="px-4 py-3 text-gray-700 font-mono selected-score">
-	                              {getCombinedFitScore(p).toFixed(1)}%
-	                            </td>
-	                          )}
-	                        <td className="px-4 py-3 text-gray-700 font-mono selected-score">
-	                          {formatParticipantMetric(
-	                            getParticipantMetricValue(p, participantMetric),
-	                            selectedMetric,
-	                          )}
-	                        </td>
-	                        </>
-	                      )}
+                      <td className="px-4 py-3 text-gray-700 font-mono">
+                        {formatMinutes(p.totalDurationMinutes)}
+                      </td>
+                      {hasParticipantMetric && (
+                        <>
+                          {canShowCombinedFit && (
+                            <td className="px-4 py-3 text-gray-700 font-mono selected-score">
+                              {getCombinedFitScore(p).toFixed(1)}%
+                            </td>
+                          )}
+                          <td className="px-4 py-3 text-gray-700 font-mono selected-score">
+                            {formatParticipantMetric(
+                              getParticipantMetricValue(p, participantMetric),
+                              selectedMetric,
+                            )}
+                          </td>
+                        </>
+                      )}
                       {hasSoftSkillMetric && (
                         <td className="px-4 py-3 text-gray-700 font-mono selected-score">
                           {formatParticipantMetric(
@@ -2672,6 +2872,12 @@ export default function Dashboard() {
               <div>
                 <span>Technical 2</span>
                 <strong>{selectedParticipant.t2Total} / 168</strong>
+              </div>
+              <div>
+                <span>Total time</span>
+                <strong>
+                  {formatMinutes(selectedParticipant.totalDurationMinutes)}
+                </strong>
               </div>
             </div>
             <div className="skill-list">
